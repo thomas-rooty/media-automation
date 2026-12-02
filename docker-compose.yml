@@ -258,8 +258,12 @@ services:
     ports:
       - 5055:5055
 
+    # Adds the "Animes" sidebar entry, then starts Seerr normally.
+    entrypoint: [ "sh", "-c", "node /patches/add-animes-menu.js || true; exec docker-entrypoint.sh npm start" ]
+
     volumes:
       - ./config/jellyseerr:/app/config
+      - ./seerr-patches:/patches:ro
 
     restart: unless-stopped
 
