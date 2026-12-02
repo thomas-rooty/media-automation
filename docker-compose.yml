@@ -425,8 +425,6 @@ services:
       RADARR_API_KEY: ${RADARR_API_KEY:-}
       # Secondes entre deux vérifications (le message n'est édité que s'il change).
       PROGRESS_INTERVAL: ${DISCORD_PROGRESS_INTERVAL:-10}
-      # Minutes pendant lesquelles un téléchargement terminé reste affiché.
-      PROGRESS_DONE_MINUTES: ${DISCORD_PROGRESS_DONE_MINUTES:-15}
       # Catégories qBittorrent ignorées (préfixes, séparés par des virgules).
       PROGRESS_EXCLUDE_CATEGORIES: ${DISCORD_PROGRESS_EXCLUDE_CATEGORIES:-zen-}
       # Quand un nouveau téléchargement démarre, replacer le message en bas du salon.

@@ -32,7 +32,6 @@ QBIT_URL = env("QBIT_URL", "http://gluetun:8080").rstrip("/")
 QBIT_USER = env("QBIT_USER", "")
 QBIT_PASS = env("QBIT_PASS", "")
 INTERVAL = max(5, int(env("PROGRESS_INTERVAL", "10")))
-DONE_MINUTES = int(env("PROGRESS_DONE_MINUTES", "15"))
 EXCLUDE_PREFIXES = [p for p in env("PROGRESS_EXCLUDE_CATEGORIES", "zen-").split(",") if p]
 REPOST_ON_NEW = env("PROGRESS_REPOST_ON_NEW", "true").lower() in ("1", "true", "yes", "on")
 IDLE_REFRESH = 600  # refresh the "updated at" time at least this often (s)
@@ -51,7 +50,7 @@ ARRS = [
 UA = "DiscordBot (https://github.com/capyflix, 1.0) capyflix-progress"
 
 # Colours
-PURPLE, GREEN, AMBER, RED, GREY, BLUE = 0x8B5CF6, 0x22C55E, 0xF59E0B, 0xEF4444, 0x64748B, 0x3B82F6
+PURPLE, AMBER, RED, GREY, BLUE = 0x8B5CF6, 0xF59E0B, 0xEF4444, 0x64748B, 0x3B82F6
 
 # qBittorrent state -> (icon, label, colour, sort priority)
 STATES = {
@@ -226,7 +225,6 @@ def collect(qbit):
         except Exception as e:  # one arr down must not break the message
             log(f"{label}: queue indisponible ({e})")
 
-    now = time.time()
     items = []
     for t in torrents:
         cat = t.get("category") or ""
@@ -234,12 +232,9 @@ def collect(qbit):
             continue
         h = t["hash"].lower()
         arr = arr_by_hash.get(h, [])
-        done = t["progress"] >= 1
-        importing = any(r.get("trackedDownloadState") in ("importPending", "importing", "importBlocked") for _, _, r in arr)
-        recent = t.get("completion_on", 0) > 0 and now - t["completion_on"] < DONE_MINUTES * 60
-        if done and not (recent or importing):
+        if t["progress"] >= 1:  # only downloads in progress are shown
             continue
-        items.append({"t": t, "arr": arr, "done": done})
+        items.append({"t": t, "arr": arr})
     return items, transfer
 
 
@@ -292,16 +287,7 @@ def describe(item):
 
 def status_of(item):
     """(icon, text, colour, priority) for one torrent."""
-    t, arr = item["t"], item["arr"]
-    if item["done"]:
-        states = {r.get("trackedDownloadState") for _, _, r in arr}
-        if "importBlocked" in states or any(r.get("trackedDownloadStatus") == "warning" for _, _, r in arr):
-            return "⚠️", "Import bloqué, à vérifier dans " + arr[0][1], AMBER, 2
-        if states & {"importPending", "importing"}:
-            return "📦", "Import en cours", BLUE, 1
-        return "✅", "Terminé", GREEN, 5
-    icon, text, colour, prio = STATES.get(t["state"], ("⬇️", None, PURPLE, 0))
-    return icon, text, colour, prio
+    return STATES.get(item["t"]["state"], ("⬇️", None, PURPLE, 0))
 
 
 def torrent_lines(item, label):
@@ -311,9 +297,7 @@ def torrent_lines(item, label):
     size = t.get("size") or t.get("total_size") or 0
     head = f"{icon} {label}"
     meter = f"`{bar(p)}` **{fr_num(p * 100)} %**"
-    if item["done"]:
-        detail = f"{text} · {human_size(size)}"
-    elif text:
+    if text:
         detail = f"{text} · {human_size(t.get('completed', p * size))} / {human_size(size)}"
     else:
         detail = (
@@ -346,24 +330,22 @@ def render(items, transfer):
         g["prio"] = min(status_of(i)[3] for i, _ in g["entries"])
     ordered = sorted(groups.values(), key=lambda g: (g["prio"], g["title"].lower()))
 
-    active = [i for i in items if not i["done"]]
-    downloading = sum(1 for i in active if i["t"]["state"] in ("downloading", "forcedDL"))
-    queued = len(active) - downloading
-    finished = len(items) - len(active)
-    total = sum((i["t"].get("size") or 0) for i in active)
-    got = sum((i["t"].get("completed") or 0) for i in active)
+    downloading = sum(1 for i in items if i["t"]["state"] in ("downloading", "forcedDL"))
+    queued = len(items) - downloading
+    total = sum((i["t"].get("size") or 0) for i in items)
+    got = sum((i["t"].get("completed") or 0) for i in items)
 
     if items:
         lines = [
             f"⬇ **{human_speed(transfer.get('dl_info_speed', 0))}**   ·   ⬆ {human_speed(transfer.get('up_info_speed', 0))}",
-            f"**{downloading}** en cours · **{queued}** en attente · **{finished}** terminé{'s' if finished > 1 else ''}",
+            f"**{downloading}** en cours · **{queued}** en attente",
         ]
         if total:
             lines.append(f"`{bar(got / total, 22)}` **{fr_num(got / total * 100)} %** · {human_size(got)} / {human_size(total)}")
         header = {
             "title": "📥  Téléchargements CapyFlix",
             "description": "\n".join(lines),
-            "color": PURPLE if downloading else (GREEN if not active else GREY),
+            "color": PURPLE if downloading else GREY,
         }
     else:
         header = {
@@ -456,7 +438,7 @@ def main():
             items, transfer = collect(qbit)
             payload = render(items, transfer)
             fp = fingerprint(payload)
-            hashes = {i["t"]["hash"] for i in items if not i["done"]}
+            hashes = {i["t"]["hash"] for i in items}
             new_download = seen is not None and bool(hashes - seen)
             seen = hashes if seen is None else seen | hashes
 
