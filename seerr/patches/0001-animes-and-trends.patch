@@ -1,0 +1,478 @@
+diff --git a/src/components/Discover/DiscoverMovies/index.tsx b/src/components/Discover/DiscoverMovies/index.tsx
+index b57364d..f463379 100644
+--- a/src/components/Discover/DiscoverMovies/index.tsx
++++ b/src/components/Discover/DiscoverMovies/index.tsx
+@@ -8,9 +8,11 @@ import {
+   prepareFilterValues,
+ } from '@app/components/Discover/constants';
+ import FilterSlideover from '@app/components/Discover/FilterSlideover';
++import TrendsSwitch from '@app/components/Discover/TrendsSwitch';
+ import useDiscover from '@app/hooks/useDiscover';
+ import { useUpdateQueryParams } from '@app/hooks/useUpdateQueryParams';
+ import ErrorPage from '@app/pages/_error';
++import { isTrendsQuery } from '@app/utils/animeDiscover';
+ import defineMessages from '@app/utils/defineMessages';
+ import { BarsArrowDownIcon, FunnelIcon } from '@heroicons/react/24/solid';
+ import type { MovieSortOptions as TMDBSortOptions } from '@server/api/themoviedb';
+@@ -21,6 +23,7 @@ import { useIntl } from 'react-intl';
+ 
+ const messages = defineMessages('components.Discover.DiscoverMovies', {
+   discovermovies: 'Movies',
++  trends: 'Trending Movies',
+   activefilters:
+     '{count, plural, one {# Active Filter} other {# Active Filters}}',
+   sortPopularityAsc: 'Popularity Ascending',
+@@ -69,7 +72,11 @@ const DiscoverMovies = () => {
+     return <ErrorPage statusCode={500} />;
+   }
+ 
+-  const title = intl.formatMessage(messages.discovermovies);
++  const title = intl.formatMessage(
++    isTrendsQuery(router.query, 'primaryReleaseDateGte')
++      ? messages.trends
++      : messages.discovermovies
++  );
+ 
+   return (
+     <>
+@@ -77,6 +84,10 @@ const DiscoverMovies = () => {
+       <div className="mb-4 flex flex-col justify-between lg:flex-row lg:items-end">
+         <Header>{title}</Header>
+         <div className="mt-2 flex flex-grow flex-col sm:flex-row lg:flex-grow-0">
++          <TrendsSwitch
++            allHref="/discover/movies"
++            dateParam="primaryReleaseDateGte"
++          />
+           <div className="mb-2 flex flex-grow sm:mb-0 sm:mr-2 lg:flex-grow-0">
+             <span className="inline-flex cursor-default items-center rounded-l-md border border-r-0 border-gray-500 bg-gray-800 px-3 text-gray-100 sm:text-sm">
+               <BarsArrowDownIcon className="h-6 w-6" />
+diff --git a/src/components/Discover/DiscoverTv/index.tsx b/src/components/Discover/DiscoverTv/index.tsx
+index 36f72bf..8c7e7bb 100644
+--- a/src/components/Discover/DiscoverTv/index.tsx
++++ b/src/components/Discover/DiscoverTv/index.tsx
+@@ -8,9 +8,16 @@ import {
+   prepareFilterValues,
+ } from '@app/components/Discover/constants';
+ import FilterSlideover from '@app/components/Discover/FilterSlideover';
++import TrendsSwitch from '@app/components/Discover/TrendsSwitch';
+ import useDiscover from '@app/hooks/useDiscover';
+ import { useUpdateQueryParams } from '@app/hooks/useUpdateQueryParams';
+ import ErrorPage from '@app/pages/_error';
++import {
++  ANIME_KEYWORD,
++  ANIMES_PATH,
++  hasAnimeKeyword,
++  isTrendsQuery,
++} from '@app/utils/animeDiscover';
+ import defineMessages from '@app/utils/defineMessages';
+ import { BarsArrowDownIcon, FunnelIcon } from '@heroicons/react/24/solid';
+ import type { TvSortOptions as TMDBSortOptions } from '@server/api/themoviedb';
+@@ -21,6 +28,9 @@ import { useIntl } from 'react-intl';
+ 
+ const messages = defineMessages('components.Discover.DiscoverTv', {
+   discovertv: 'Series',
++  trends: 'Trending Series',
++  animes: 'Animes',
++  animeTrends: 'Trending Animes',
+   activefilters:
+     '{count, plural, one {# Active Filter} other {# Active Filters}}',
+   sortPopularityAsc: 'Popularity Ascending',
+@@ -67,7 +77,17 @@ const DiscoverTv = () => {
+     return <ErrorPage statusCode={500} />;
+   }
+ 
+-  const title = intl.formatMessage(messages.discovertv);
++  const isAnimes = hasAnimeKeyword(router.query.keywords);
++  const isTrends = isTrendsQuery(router.query, 'firstAirDateGte');
++  const title = intl.formatMessage(
++    isAnimes
++      ? isTrends
++        ? messages.animeTrends
++        : messages.animes
++      : isTrends
++        ? messages.trends
++        : messages.discovertv
++  );
+ 
+   return (
+     <>
+@@ -75,6 +95,16 @@ const DiscoverTv = () => {
+       <div className="mb-4 flex flex-col justify-between lg:flex-row lg:items-end">
+         <Header>{title}</Header>
+         <div className="mt-2 flex flex-grow flex-col sm:flex-row lg:flex-grow-0">
++          <TrendsSwitch
++            allHref={isAnimes ? ANIMES_PATH : '/discover/tv'}
++            dateParam="firstAirDateGte"
++            // Series trends leave animes out: they have their own trends.
++            trendsParams={
++              isAnimes
++                ? { keywords: ANIME_KEYWORD }
++                : { excludeKeywords: ANIME_KEYWORD }
++            }
++          />
+           <div className="mb-2 flex flex-grow sm:mb-0 sm:mr-2 lg:flex-grow-0">
+             <span className="inline-flex cursor-default items-center rounded-l-md border border-r-0 border-gray-500 bg-gray-800 px-3 text-gray-100 sm:text-sm">
+               <BarsArrowDownIcon className="h-6 w-6" />
+diff --git a/src/components/Discover/TrendsSwitch/index.tsx b/src/components/Discover/TrendsSwitch/index.tsx
+new file mode 100644
+index 0000000..db1b8b7
+--- /dev/null
++++ b/src/components/Discover/TrendsSwitch/index.tsx
+@@ -0,0 +1,74 @@
++import { isTrendsQuery, trendsStartDate } from '@app/utils/animeDiscover';
++import defineMessages from '@app/utils/defineMessages';
++import { useRouter } from 'next/router';
++import { useIntl } from 'react-intl';
++
++const messages = defineMessages('components.Discover.TrendsSwitch', {
++  all: 'All',
++  trends: '🔥 Trends',
++});
++
++interface TrendsSwitchProps {
++  /** Page shown by "All" (path and optional query string). */
++  allHref: string;
++  /** Query parameter holding the release date floor. */
++  dateParam: 'firstAirDateGte' | 'primaryReleaseDateGte';
++  /** Extra query parameters for the trends view. */
++  trendsParams?: Record<string, string>;
++}
++
++const buttonClass =
++  'flex-1 whitespace-nowrap border px-3 py-2 text-sm font-medium leading-5 text-white transition';
++const activeClass =
++  'border-indigo-500 bg-gradient-to-br from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500';
++const inactiveClass = 'border-gray-500 bg-gray-800 hover:bg-gray-700';
++
++/**
++ * "All / Trends" switch for the discover pages. Trends = titles released in
++ * the last six months, sorted by TMDB popularity.
++ */
++const TrendsSwitch = ({
++  allHref,
++  dateParam,
++  trendsParams = {},
++}: TrendsSwitchProps) => {
++  const intl = useIntl();
++  const router = useRouter();
++  const showsTrends = isTrendsQuery(router.query, dateParam);
++
++  const openTrends = () => {
++    const [path, search = ''] = allHref.split('?');
++    const params = new URLSearchParams(search);
++    Object.entries(trendsParams).forEach(([key, value]) =>
++      params.set(key, value)
++    );
++    params.set('sortBy', 'popularity.desc');
++    params.set(dateParam, trendsStartDate());
++    router.push(`${path}?${params.toString()}`);
++  };
++
++  return (
++    <div className="mb-2 flex flex-grow sm:mb-0 sm:mr-2 lg:flex-grow-0">
++      <button
++        type="button"
++        onClick={() => router.push(allHref)}
++        className={`${buttonClass} rounded-l-md border-r-0 ${
++          showsTrends ? inactiveClass : activeClass
++        }`}
++      >
++        {intl.formatMessage(messages.all)}
++      </button>
++      <button
++        type="button"
++        onClick={openTrends}
++        className={`${buttonClass} rounded-r-md ${
++          showsTrends ? activeClass : inactiveClass
++        }`}
++      >
++        {intl.formatMessage(messages.trends)}
++      </button>
++    </div>
++  );
++};
++
++export default TrendsSwitch;
+diff --git a/src/components/Layout/MobileMenu/index.tsx b/src/components/Layout/MobileMenu/index.tsx
+index 251081a..1671be5 100644
+--- a/src/components/Layout/MobileMenu/index.tsx
++++ b/src/components/Layout/MobileMenu/index.tsx
+@@ -2,6 +2,12 @@ import Badge from '@app/components/Common/Badge';
+ import { menuMessages } from '@app/components/Layout/Sidebar';
+ import useClickOutside from '@app/hooks/useClickOutside';
+ import { Permission, useUser } from '@app/hooks/useUser';
++import {
++  ANIMES_PATH,
++  isAnimesPath,
++  isLinkActive,
++  isSeriesPath,
++} from '@app/utils/animeDiscover';
+ import { Transition } from '@headlessui/react';
+ import {
+   ClockIcon,
+@@ -43,6 +49,7 @@ interface MenuLink {
+   svgIconSelected: JSX.Element;
+   content: React.ReactNode;
+   activeRegExp: RegExp;
++  activeMatch?: (asPath: string) => boolean;
+   as?: string;
+   requiredPermission?: Permission | Permission[];
+   permissionType?: 'and' | 'or';
+@@ -91,6 +98,15 @@ const MobileMenu = ({
+       svgIcon: <TvIcon className="h-6 w-6" />,
+       svgIconSelected: <FilledTvIcon className="h-6 w-6" />,
+       activeRegExp: /^\/discover\/tv$/,
++      activeMatch: isSeriesPath,
++    },
++    {
++      href: ANIMES_PATH,
++      content: intl.formatMessage(menuMessages.animes),
++      svgIcon: <TvIcon className="h-6 w-6" />,
++      svgIconSelected: <FilledTvIcon className="h-6 w-6" />,
++      activeRegExp: /^\/discover\/tv/,
++      activeMatch: isAnimesPath,
+     },
+     {
+       href: '/requests',
+@@ -182,7 +198,7 @@ const MobileMenu = ({
+         className="absolute left-0 right-0 top-0 flex w-full -translate-y-full flex-col space-y-6 border-t border-gray-600 bg-gray-900/90 px-6 py-6 font-semibold text-gray-100 backdrop-blur"
+       >
+         {filteredLinks.map((link) => {
+-          const isActive = router.pathname.match(link.activeRegExp);
++          const isActive = isLinkActive(router, link);
+           return (
+             <Link
+               key={`mobile-menu-link-${link.href}`}
+@@ -231,7 +247,7 @@ const MobileMenu = ({
+             .slice(0, filteredLinks.length === 5 ? 5 : 4)
+             .map((link) => {
+               const isActive =
+-                router.pathname.match(link.activeRegExp) && !isOpen;
++                isLinkActive(router, link) && !isOpen;
+               return (
+                 <Link
+                   key={`mobile-menu-link-${link.href}`}
+@@ -252,7 +268,7 @@ const MobileMenu = ({
+                       <div className="absolute bottom-3 left-3">
+                         <Badge
+                           className={`bg-gradient-to-br ${
+-                            router.pathname.match(link.activeRegExp)
++                            isLinkActive(router, link)
+                               ? 'border-indigo-600 from-indigo-700 to-purple-700'
+                               : 'border-indigo-500 from-indigo-600 to-purple-600'
+                           } flex ${
+diff --git a/src/components/Layout/Sidebar/index.tsx b/src/components/Layout/Sidebar/index.tsx
+index 5da3719..f9fef8b 100644
+--- a/src/components/Layout/Sidebar/index.tsx
++++ b/src/components/Layout/Sidebar/index.tsx
+@@ -2,6 +2,12 @@ import Badge from '@app/components/Common/Badge';
+ import VersionStatus from '@app/components/Layout/VersionStatus';
+ import useClickOutside from '@app/hooks/useClickOutside';
+ import { Permission, useUser } from '@app/hooks/useUser';
++import {
++  ANIMES_PATH,
++  isAnimesPath,
++  isLinkActive,
++  isSeriesPath,
++} from '@app/utils/animeDiscover';
+ import defineMessages from '@app/utils/defineMessages';
+ import { Transition, TransitionChild } from '@headlessui/react';
+ import {
+@@ -25,6 +31,7 @@ export const menuMessages = defineMessages('components.Layout.Sidebar', {
+   dashboard: 'Discover',
+   browsemovies: 'Movies',
+   browsetv: 'Series',
++  animes: 'Animes',
+   requests: 'Requests',
+   blocklist: 'Blocklist',
+   issues: 'Issues',
+@@ -46,6 +53,7 @@ interface SidebarLinkProps {
+   svgIcon: React.ReactNode;
+   messagesKey: keyof typeof menuMessages;
+   activeRegExp: RegExp;
++  activeMatch?: (asPath: string) => boolean;
+   as?: string;
+   requiredPermission?: Permission | Permission[];
+   permissionType?: 'and' | 'or';
+@@ -70,6 +78,14 @@ const SidebarLinks: SidebarLinkProps[] = [
+     messagesKey: 'browsetv',
+     svgIcon: <TvIcon className="mr-3 h-6 w-6" />,
+     activeRegExp: /^\/discover\/tv$/,
++    activeMatch: isSeriesPath,
++  },
++  {
++    href: ANIMES_PATH,
++    messagesKey: 'animes',
++    svgIcon: <TvIcon className="mr-3 h-6 w-6" />,
++    activeRegExp: /^\/discover\/tv/,
++    activeMatch: isAnimesPath,
+   },
+   {
+     href: '/requests',
+@@ -218,7 +234,7 @@ const Sidebar = ({
+                             role="button"
+                             tabIndex={0}
+                             className={`flex items-center rounded-md px-2 py-2 text-base font-medium leading-6 text-white transition duration-150 ease-in-out focus:outline-none ${
+-                              router.pathname.match(sidebarLink.activeRegExp)
++                              isLinkActive(router, sidebarLink)
+                                 ? 'bg-gradient-to-br from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500'
+                                 : 'hover:bg-gray-700 focus:bg-gray-700'
+                             } `}
+@@ -278,7 +294,7 @@ const Sidebar = ({
+                       href={sidebarLink.href}
+                       as={sidebarLink.as}
+                       className={`group flex items-center rounded-md px-2 py-2 text-lg font-medium leading-6 text-white transition duration-150 ease-in-out focus:outline-none ${
+-                        router.pathname.match(sidebarLink.activeRegExp)
++                        isLinkActive(router, sidebarLink)
+                           ? 'bg-gradient-to-br from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500'
+                           : 'hover:bg-gray-700 focus:bg-gray-700'
+                       } `}
+@@ -294,7 +310,7 @@ const Sidebar = ({
+                           <div className="ml-auto flex">
+                             <Badge
+                               className={`rounded-md bg-gradient-to-br ${
+-                                router.pathname.match(sidebarLink.activeRegExp)
++                                isLinkActive(router, sidebarLink)
+                                   ? 'border-indigo-600 from-indigo-700 to-purple-700'
+                                   : 'border-indigo-500 from-indigo-600 to-purple-600'
+                               }`}
+@@ -309,7 +325,7 @@ const Sidebar = ({
+                           <div className="ml-auto flex">
+                             <Badge
+                               className={`rounded-md bg-gradient-to-br ${
+-                                router.pathname.match(sidebarLink.activeRegExp)
++                                isLinkActive(router, sidebarLink)
+                                   ? 'border-indigo-600 from-indigo-700 to-purple-700'
+                                   : 'border-indigo-500 from-indigo-600 to-purple-600'
+                               }`}
+diff --git a/src/i18n/locale/en.json b/src/i18n/locale/en.json
+index 4a1a0ee..3c5db1c 100644
+--- a/src/i18n/locale/en.json
++++ b/src/i18n/locale/en.json
+@@ -60,6 +60,7 @@
+   "components.Discover.DiscoverMovies.sortTitleDesc": "Title (Z-A) Descending",
+   "components.Discover.DiscoverMovies.sortTmdbRatingAsc": "TMDB Rating Ascending",
+   "components.Discover.DiscoverMovies.sortTmdbRatingDesc": "TMDB Rating Descending",
++  "components.Discover.DiscoverMovies.trends": "Trending Movies",
+   "components.Discover.DiscoverNetwork.networkSeries": "{network} Series",
+   "components.Discover.DiscoverSliderEdit.deletefail": "Failed to delete slider.",
+   "components.Discover.DiscoverSliderEdit.deletesuccess": "Sucessfully deleted slider.",
+@@ -67,6 +68,8 @@
+   "components.Discover.DiscoverSliderEdit.remove": "Remove",
+   "components.Discover.DiscoverStudio.studioMovies": "{studio} Movies",
+   "components.Discover.DiscoverTv.activefilters": "{count, plural, one {# Active Filter} other {# Active Filters}}",
++  "components.Discover.DiscoverTv.animeTrends": "Trending Animes",
++  "components.Discover.DiscoverTv.animes": "Animes",
+   "components.Discover.DiscoverTv.discovertv": "Series",
+   "components.Discover.DiscoverTv.sortFirstAirDateAsc": "First Air Date Ascending",
+   "components.Discover.DiscoverTv.sortFirstAirDateDesc": "First Air Date Descending",
+@@ -76,6 +79,7 @@
+   "components.Discover.DiscoverTv.sortTitleDesc": "Title (Z-A) Descending",
+   "components.Discover.DiscoverTv.sortTmdbRatingAsc": "TMDB Rating Ascending",
+   "components.Discover.DiscoverTv.sortTmdbRatingDesc": "TMDB Rating Descending",
++  "components.Discover.DiscoverTv.trends": "Trending Series",
+   "components.Discover.DiscoverTvGenre.genreSeries": "{genre} Series",
+   "components.Discover.DiscoverTvKeyword.keywordSeries": "{keywordTitle} Series",
+   "components.Discover.DiscoverTvLanguage.languageSeries": "{language} Series",
+@@ -110,6 +114,8 @@
+   "components.Discover.RecentRequestsSlider.unableToConnect": "Unable to connect to {services}. Some information may be unavailable.",
+   "components.Discover.RecentlyAddedSlider.recentlyAdded": "Recently Added",
+   "components.Discover.StudioSlider.studios": "Studios",
++  "components.Discover.TrendsSwitch.all": "All",
++  "components.Discover.TrendsSwitch.trends": "🔥 Trends",
+   "components.Discover.TvGenreList.seriesgenres": "Series Genres",
+   "components.Discover.TvGenreSlider.tvgenres": "Series Genres",
+   "components.Discover.createnewslider": "Create New Slider",
+@@ -227,6 +233,7 @@
+   "components.LanguageSelector.originalLanguageDefault": "All Languages",
+   "components.Layout.LanguagePicker.displaylanguage": "Display Language",
+   "components.Layout.SearchInput.searchPlaceholder": "Search Movies & Series",
++  "components.Layout.Sidebar.animes": "Animes",
+   "components.Layout.Sidebar.blocklist": "Blocklist",
+   "components.Layout.Sidebar.browsemovies": "Movies",
+   "components.Layout.Sidebar.browsetv": "Series",
+diff --git a/src/i18n/locale/fr.json b/src/i18n/locale/fr.json
+index 0f540f1..40640c4 100644
+--- a/src/i18n/locale/fr.json
++++ b/src/i18n/locale/fr.json
+@@ -1679,6 +1679,13 @@
+   "components.Common.QuickConnectModal.expiredMessage": "Ce code Quick Connect a expiré. Veuillez réessayer.",
+   "components.Common.QuickConnectModal.tryAgain": "Réessayer",
+   "components.Common.QuickConnectModal.waitingForAuth": "En attente d'autorisation...",
++  "components.Discover.DiscoverMovies.trends": "Tendances films",
++  "components.Discover.DiscoverTv.animeTrends": "Tendances animes",
++  "components.Discover.DiscoverTv.animes": "Animes",
++  "components.Discover.DiscoverTv.trends": "Tendances séries",
++  "components.Discover.TrendsSwitch.all": "Tous",
++  "components.Discover.TrendsSwitch.trends": "🔥 Tendances",
++  "components.Layout.Sidebar.animes": "Animes",
+   "components.Login.JellyfinQuickConnectModal.cancel": "Annuler",
+   "components.Login.JellyfinQuickConnectModal.instructions": "Saisissez ce code dans votre application {mediaServerName}",
+   "components.Login.JellyfinQuickConnectModal.subtitle": "Se connecter avec Quick Connect",
+diff --git a/src/utils/animeDiscover.ts b/src/utils/animeDiscover.ts
+new file mode 100644
+index 0000000..94caea2
+--- /dev/null
++++ b/src/utils/animeDiscover.ts
+@@ -0,0 +1,61 @@
++import type { NextRouter } from 'next/router';
++import type { ParsedUrlQuery } from 'querystring';
++
++/** TMDB keyword used for the "Animes" section ("anime"). */
++export const ANIME_KEYWORD = '210024';
++
++/** The Animes section is the Series page filtered on the anime keyword. */
++export const ANIMES_PATH = `/discover/tv?keywords=${ANIME_KEYWORD}`;
++
++/** True when a `keywords` value (comma separated) contains the anime keyword. */
++export const hasAnimeKeyword = (keywords?: string | string[] | null) =>
++  String(keywords ?? '')
++    .split(',')
++    .includes(ANIME_KEYWORD);
++
++const splitPath = (asPath: string) => {
++  const [path, search = ''] = asPath.split('#')[0].split('?');
++  return { path, params: new URLSearchParams(search) };
++};
++
++/** Menu matcher for "Series": the Series page without the anime keyword. */
++export const isSeriesPath = (asPath: string) => {
++  const { path, params } = splitPath(asPath);
++  return path === '/discover/tv' && !hasAnimeKeyword(params.get('keywords'));
++};
++
++/** Menu matcher for "Animes": Series pages filtered on the anime keyword. */
++export const isAnimesPath = (asPath: string) => {
++  const { path, params } = splitPath(asPath);
++  return (
++    (path === '/discover/tv' || path === '/discover/tv/keyword') &&
++    hasAnimeKeyword(params.get('keywords'))
++  );
++};
++
++/**
++ * "Trends" = a release date floor sorted by popularity. The "Upcoming" links
++ * also set a date floor, but without this sort, so they are not trends.
++ */
++export const isTrendsQuery = (query: ParsedUrlQuery, dateParam: string) =>
++  !!query[dateParam] && query.sortBy === 'popularity.desc';
++
++/** First day of the month, six months ago (YYYY-MM-DD). */
++export const trendsStartDate = () => {
++  const date = new Date();
++  date.setDate(1);
++  date.setMonth(date.getMonth() - 6);
++  return date.toISOString().slice(0, 10);
++};
++
++interface MatchableLink {
++  activeRegExp: RegExp;
++  /** Overrides activeRegExp; receives the full URL, query string included. */
++  activeMatch?: (asPath: string) => boolean;
++}
++
++/** Whether a menu link is the current page. */
++export const isLinkActive = (router: NextRouter, link: MatchableLink) =>
++  link.activeMatch
++    ? link.activeMatch(router.asPath)
++    : router.pathname.match(link.activeRegExp) !== null;

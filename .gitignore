@@ -1,14 +1,22 @@
-media/Movies
-media/Series
-downloads/
-config/*
-!config/homepage/
-!config/qbit-progress/
+# Secrets and local settings (never commit them)
 .env
-
+.env.*
+!.env.example
 *.env
 **/*.env
-.env.local
+!vpn.env.example
+
+# Runtime data of the services (databases, logs, caches, states)
+config/*
+cache/
+downloads/
+media/
+nextcloud/
+
+# Personal tools that live next to the stack but are not part of it
+zen-optimizer/
+
+# Python
 .venv/
 __pycache__/
 .pytest_cache/

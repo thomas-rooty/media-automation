@@ -1,9 +1,27 @@
+# CapyFlix · stack média automatisée
+#
+# Tous les réglages propres à une machine sont dans .env (copie de
+# .env.example) et vpn.env (copie de vpn.env.example). Voir README.md.
+#
+# Stockage : chaque disque est monté au même chemin dans tous les conteneurs
+# (/data, /data2). Téléchargements et bibliothèque d'un même disque partagent
+# donc le même système de fichiers : Sonarr/Radarr importent par hardlink,
+# sans copie ni double occupation de l'espace.
+
+x-arr-common: &linuxserver-env
+  PUID: ${PUID:-1000}
+  PGID: ${PGID:-1000}
+  TZ: ${TZ:-Europe/Paris}
+
 services:
 
   # =========================
-  # VPN (AirVPN + Auto Rotation)
+  # VPN + téléchargements
   # =========================
 
+  # Gluetun gère le VPN (n'importe quel fournisseur supporté, voir vpn.env).
+  # qBittorrent partage son réseau : sans VPN, qBittorrent n'a pas d'accès
+  # à Internet (kill switch).
   gluetun:
     image: qmcgaw/gluetun:latest
     container_name: gluetun
@@ -15,43 +33,23 @@ services:
       - /dev/net/tun:/dev/net/tun
 
     env_file:
-      - .env
+      - vpn.env
 
     environment:
-
-      - VPN_SERVICE_PROVIDER=airvpn
-      - VPN_TYPE=wireguard
-
-      - WIREGUARD_PUBLIC_KEY=${WIREGUARD_PUBLIC_KEY:-}
-      - WIREGUARD_PRIVATE_KEY=${WIREGUARD_PRIVATE_KEY:-}
-      - WIREGUARD_PRESHARED_KEY=${WIREGUARD_PRESHARED_KEY:-}
-      - WIREGUARD_ADDRESSES=${WIREGUARD_ADDRESSES:-}
-      - WIREGUARD_MTU=${WIREGUARD_MTU:-1320}
-
-      # serveur autorisés
-      - SERVER_COUNTRIES=${SERVER_COUNTRIES:-Netherlands}
-
-      # rotation auto serveur
-      - VPN_ENDPOINT_IP_ROTATION=on
-      - VPN_ENDPOINT_IP_ROTATION_PERIOD=24h
-
-      # firewall kill switch
-      - FIREWALL=on
-      - FIREWALL_VPN_INPUT_PORTS=${AIRVPN_PORT_FORWARD:-6881}
-
+      FIREWALL: "on"
+      # Port entrant du VPN (redirection de port) ouvert pour qBittorrent.
+      FIREWALL_VPN_INPUT_PORTS: ${TORRENT_PORT:-6881}
       # API HTTP interne utilisée par le dashboard. Ne pas publier le port 8000.
-      - HTTP_CONTROL_SERVER_ADDRESS=:8000
-      - 'HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE={"auth":"none"}'
-
-      - TZ=${TZ:-Europe/Paris}
+      HTTP_CONTROL_SERVER_ADDRESS: ":8000"
+      HTTP_CONTROL_SERVER_AUTH_DEFAULT_ROLE: '{"auth":"none"}'
+      TZ: ${TZ:-Europe/Paris}
 
     volumes:
       - ./config/gluetun:/gluetun
 
     ports:
+      # Interface web de qBittorrent (qui vit dans le réseau de Gluetun).
       - ${WEBUI_PORT:-8080}:${WEBUI_PORT:-8080}
-      - ${AIRVPN_PORT_FORWARD:-6881}:${AIRVPN_PORT_FORWARD:-6881}
-      - ${AIRVPN_PORT_FORWARD:-6881}:${AIRVPN_PORT_FORWARD:-6881}/udp
 
     restart: unless-stopped
 
@@ -65,10 +63,6 @@ services:
       - vpn-network
       - arr-network
 
-  # =========================
-  # qBittorrent
-  # =========================
-
   qbittorrent:
     image: lscr.io/linuxserver/qbittorrent:latest
     container_name: qbittorrent
@@ -79,26 +73,69 @@ services:
       gluetun:
         condition: service_healthy
 
-    env_file:
-      - .env
-
     environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - TZ=${TZ:-Europe/Paris}
-
-      - WEBUI_PORT=${WEBUI_PORT:-8080}
-      - TORRENTING_PORT=${AIRVPN_PORT_FORWARD:-6881}
+      <<: *linuxserver-env
+      WEBUI_PORT: ${WEBUI_PORT:-8080}
+      TORRENTING_PORT: ${TORRENT_PORT:-6881}
 
     volumes:
       - ./config/qbittorrent:/config
-      - /mnt/medias:/data
-      - /mnt/medias2:/data2
+      - ${DATA_DIR:?DATA_DIR manquant dans .env}:/data
+      - ${DATA_DIR_2:-${DATA_DIR}}:/data2
+
+    restart: unless-stopped
+
+  # Nettoyage automatique de qBittorrent (sans jamais toucher aux torrents
+  # qui seedent) : met en quarantaine les fichiers orphelins, retire les
+  # torrents que leur tracker ne connaît plus (via une corbeille), étiquette
+  # les torrents sans hardlink. Configuration : qbit_manage/config.yml.
+  qbit_manage:
+    image: ghcr.io/stuffanthings/qbit_manage:v4.15.0
+    container_name: qbit_manage
+
+    networks:
+      - arr-network
+
+    depends_on:
+      - qbittorrent
+
+    environment:
+      <<: *linuxserver-env
+      QBIT_USER: ${QBIT_USER:-admin}
+      QBIT_PASS: ${QBIT_PASS:-adminadmin}
+      QBT_SCHEDULE: ${QBIT_MANAGE_SCHEDULE:-360}
+      QBT_CONFIG_DIR: /config
+      QBT_CONFIG: config.yml
+      QBT_LOGFILE: qbit_manage.log
+      # Passe à false une fois le rapport à blanc vérifié (voir README).
+      QBT_DRY_RUN: ${QBIT_MANAGE_DRY_RUN:-true}
+      QBT_REM_ORPHANED: "true"
+      QBT_REM_UNREGISTERED: "true"
+      QBT_TAG_TRACKER_ERROR: "true"
+      QBT_TAG_NOHARDLINKS: "true"
+      QBT_SKIP_QB_VERSION_CHECK: "true"
+      # Dossier de téléchargement de qBittorrent (chemin vu par qBittorrent).
+      QBM_ROOT_DIR: ${QBIT_MANAGE_ROOT_DIR:-/data/torrents}
+      QBM_RECYCLE_BIN: ${QBIT_MANAGE_ROOT_DIR:-/data/torrents}/.RecycleBin
+      QBM_ORPHANED_DIR: ${QBIT_MANAGE_ROOT_DIR:-/data/torrents}/orphaned_data
+
+    # La config versionnée (qbit_manage/config.yml) est recopiée à chaque
+    # démarrage : qbit_manage complète sa copie avec ses valeurs par défaut.
+    entrypoint: [ "sh", "-c", "cp /template/config.yml /config/config.yml && chown $$PUID:$$PGID /config/config.yml && exec /sbin/tini -s /app/entrypoint.sh \"$$@\"", "--" ]
+    command: [ "python3", "qbit_manage.py" ]
+
+    volumes:
+      - ./qbit_manage/config.yml:/template/config.yml:ro
+      - ./config/qbit_manage:/config
+      - ./config/qbittorrent/qBittorrent/BT_backup:/qbittorrent/BT_backup:ro
+      # Mêmes chemins que qBittorrent.
+      - ${DATA_DIR}:/data
+      - ${DATA_DIR_2:-${DATA_DIR}}:/data2
 
     restart: unless-stopped
 
   # =========================
-  # Indexers
+  # Indexeurs
   # =========================
 
   prowlarr:
@@ -116,9 +153,7 @@ services:
       - 9696:9696
 
     environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - TZ=${TZ:-Europe/Paris}
+      <<: *linuxserver-env
 
     volumes:
       - ./config/prowlarr:/config
@@ -136,13 +171,13 @@ services:
       - "8191"
 
     environment:
-      - LOG_LEVEL=info
-      - TZ=${TZ:-Europe/Paris}
+      LOG_LEVEL: info
+      TZ: ${TZ:-Europe/Paris}
 
     restart: unless-stopped
 
   # =========================
-  # ARR
+  # Sonarr / Radarr / Bazarr
   # =========================
 
   sonarr:
@@ -160,20 +195,20 @@ services:
       - 8989:8989
 
     environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - TZ=${TZ:-Europe/Paris}
+      <<: *linuxserver-env
 
     volumes:
       - ./config/sonarr:/config
-      - /mnt/medias:/data
-      - /mnt/medias2:/data2
+      - ${DATA_DIR}:/data
+      - ${DATA_DIR_2:-${DATA_DIR}}:/data2
 
     restart: unless-stopped
 
+  # Deuxième Sonarr, pour une bibliothèque séparée (trackers privés).
   sonarr_private:
     image: lscr.io/linuxserver/sonarr:latest
     container_name: sonarr_private
+    profiles: [ sonarr-private ]
 
     networks:
       - arr-network
@@ -186,14 +221,12 @@ services:
       - 8990:8989
 
     environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - TZ=${TZ:-Europe/Paris}
+      <<: *linuxserver-env
 
     volumes:
       - ./config/sonarr_private:/config
-      - /mnt/medias:/data
-      - /mnt/medias2:/data2
+      - ${DATA_DIR}:/data
+      - ${DATA_DIR_2:-${DATA_DIR}}:/data2
 
     restart: unless-stopped
 
@@ -212,14 +245,12 @@ services:
       - 7878:7878
 
     environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - TZ=${TZ:-Europe/Paris}
+      <<: *linuxserver-env
 
     volumes:
       - ./config/radarr:/config
-      - /mnt/medias:/data
-      - /mnt/medias2:/data2
+      - ${DATA_DIR}:/data
+      - ${DATA_DIR_2:-${DATA_DIR}}:/data2
 
     restart: unless-stopped
 
@@ -234,9 +265,7 @@ services:
       - 6767:6767
 
     environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - TZ=${TZ:-Europe/Paris}
+      <<: *linuxserver-env
 
     volumes:
       - ./config/bazarr:/config
@@ -244,11 +273,17 @@ services:
     restart: unless-stopped
 
   # =========================
-  # Media
+  # Média
   # =========================
 
+  # Seerr, compilé depuis une version officielle figée + les patchs de
+  # seerr/patches (section Animes, sélecteur Tendances). Voir seerr/README.md.
   jellyseerr:
-    image: ghcr.io/seerr-team/seerr:latest
+    build:
+      context: ./seerr
+      args:
+        SEERR_VERSION: ${SEERR_VERSION:-v3.5.2}
+    image: capyflix-seerr:${SEERR_VERSION:-v3.5.2}
     container_name: jellyseerr
 
     networks:
@@ -258,12 +293,11 @@ services:
     ports:
       - 5055:5055
 
-    # Adds the "Animes" sidebar entry, then starts Seerr normally.
-    entrypoint: [ "sh", "-c", "node /patches/add-animes-menu.js || true; exec docker-entrypoint.sh npm start" ]
+    environment:
+      TZ: ${TZ:-Europe/Paris}
 
     volumes:
       - ./config/jellyseerr:/app/config
-      - ./seerr-patches:/patches:ro
 
     restart: unless-stopped
 
@@ -278,22 +312,21 @@ services:
       - 8096:8096
 
     environment:
-      - PUID=${PUID:-1000}
-      - PGID=${PGID:-1000}
-      - TZ=${TZ:-Europe/Paris}
+      <<: *linuxserver-env
 
     volumes:
       - ./config/jellyfin:/config
-      - /mnt/medias/Medias/Movies:/movies
-      - /mnt/medias/Medias/Series:/series
-      - /mnt/medias2/Medias/Movies:/movies2
-      - /mnt/medias2/Medias/Series:/series2
+      - ${DATA_DIR}/Medias/Movies:/movies
+      - ${DATA_DIR}/Medias/Series:/series
+      - ${DATA_DIR_2:-${DATA_DIR}}/Medias/Movies:/movies2
+      - ${DATA_DIR_2:-${DATA_DIR}}/Medias/Series:/series2
 
     restart: unless-stopped
 
   navidrome:
     image: deluan/navidrome:latest
     container_name: navidrome
+    profiles: [ music ]
 
     networks:
       - media-network
@@ -312,12 +345,12 @@ services:
 
     volumes:
       - ./config/navidrome:/data
-      - /mnt/medias/Medias/Music:/music:ro
+      - ${MUSIC_DIR:-${DATA_DIR}/Medias/Music}:/music:ro
 
     restart: unless-stopped
 
   # =========================
-  # Tools
+  # Outils
   # =========================
 
   portainer:
@@ -337,10 +370,7 @@ services:
 
     restart: unless-stopped
 
-  # =========================
-  # Dashboard CapyFlix
-  # =========================
-
+  # Dashboard CapyFlix (voir dashboard/README.md).
   dashboard:
     build:
       context: ./dashboard
@@ -382,13 +412,13 @@ services:
       DASH_WEATHER_LAT: ${WEATHER_LAT:-}
       DASH_WEATHER_LON: ${WEATHER_LON:-}
       DASH_WEATHER_LABEL: ${WEATHER_LABEL:-}
-      DASH_DISKS_JSON: '[{"label":"Médias 1","path":"/mnt/medias"},{"label":"Médias 2","path":"/mnt/medias2"}]'
+      DASH_DISKS_JSON: ${DASH_DISKS_JSON:-[{"label":"Médias 1","path":"/disks/1"},{"label":"Médias 2","path":"/disks/2"}]}
 
     volumes:
       - dashboard-data:/data
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /mnt/medias:/mnt/medias:ro
-      - /mnt/medias2:/mnt/medias2:ro
+      - ${DATA_DIR}:/disks/1:ro
+      - ${DATA_DIR_2:-${DATA_DIR}}:/disks/2:ro
 
     healthcheck:
       test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)" ]
@@ -399,13 +429,13 @@ services:
 
     restart: unless-stopped
 
-  # =========================
-  # Discord : progression des téléchargements (un seul message édité)
-  # =========================
-
+  # Message Discord unique, édité en continu, avec la progression des
+  # téléchargements (voir discord-progress/README.md). Optionnel : sans
+  # webhook, le conteneur s'arrête tout seul. Profil : discord.
   discord-progress:
     image: python:3.12-alpine
     container_name: discord-progress
+    profiles: [ discord ]
     command: [ "python", "-u", "/app/bot.py" ]
 
     networks:
@@ -413,7 +443,7 @@ services:
 
     environment:
       TZ: ${TZ:-Europe/Paris}
-      DISCORD_WEBHOOK_URL: ${DISCORD_QBIT_WEBHOOK:-}
+      DISCORD_WEBHOOK_URL: ${DISCORD_PROGRESS_WEBHOOK:-}
       QBIT_URL: http://gluetun:${WEBUI_PORT:-8080}
       QBIT_USER: ${QBIT_USER:-admin}
       QBIT_PASS: ${QBIT_PASS:-adminadmin}
@@ -426,7 +456,7 @@ services:
       # Secondes entre deux vérifications (le message n'est édité que s'il change).
       PROGRESS_INTERVAL: ${DISCORD_PROGRESS_INTERVAL:-10}
       # Catégories qBittorrent ignorées (préfixes, séparés par des virgules).
-      PROGRESS_EXCLUDE_CATEGORIES: ${DISCORD_PROGRESS_EXCLUDE_CATEGORIES:-zen-}
+      PROGRESS_EXCLUDE_CATEGORIES: ${DISCORD_PROGRESS_EXCLUDE_CATEGORIES:-}
       # Quand un nouveau téléchargement démarre, replacer le message en bas du salon.
       PROGRESS_REPOST_ON_NEW: ${DISCORD_PROGRESS_REPOST_ON_NEW:-true}
 
@@ -436,28 +466,23 @@ services:
 
     restart: unless-stopped
 
+  # Accès distant sans ouvrir de port (optionnel).
   cloudflared:
     image: cloudflare/cloudflared:latest
     container_name: cloudflared
+    profiles: [ tunnel ]
     networks:
       - arr-network
     command: tunnel --no-autoupdate run --token ${CLOUDFLARE_TUNNEL_TOKEN:-}
     restart: unless-stopped
 
-# =========================
-# Volumes & networks
-# =========================
-
 volumes:
   dashboard-data:
 
 networks:
-
   vpn-network:
     driver: bridge
-
   arr-network:
     driver: bridge
-
   media-network:
     driver: bridge

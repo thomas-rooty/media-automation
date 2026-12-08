@@ -1,0 +1,78 @@
+# qbit_manage — nettoyage de qBittorrent (https://github.com/StuffAnThings/qbit_manage)
+#
+# Politique de la stack : un torrent qui seede n'est JAMAIS supprimé (le seed
+# rapporte des crédits). Seul l'inutile est nettoyé :
+#   - rem_orphaned      fichiers du dossier de téléchargement qu'aucun torrent
+#                       n'utilise -> déplacés dans orphaned_data, supprimés
+#                       après `orphaned.empty_after_x_days` jours ;
+#   - rem_unregistered  torrents que leur tracker ne connaît plus (supprimés
+#                       ou morts) -> retirés, données dans la corbeille
+#                       (.RecycleBin), vidée après `recyclebin.empty_after_x_days` ;
+#   - tag_tracker_error étiquette « issue » sur les torrents dont le tracker
+#                       est en erreur (pour vérification, rien n'est supprimé) ;
+#   - tag_nohardlinks   étiquette « noHL » sur les torrents dont les fichiers
+#                       ne sont pas (ou plus) dans la bibliothèque.
+# Aucune limite de partage n'est appliquée (share_limits: False).
+#
+# Les commandes activées (QBT_*) et le mode simulation (QBIT_MANAGE_DRY_RUN
+# dans .env) sont réglés par docker-compose.yml.
+
+qbt:
+  host: "gluetun:8080"
+  user: !ENV QBIT_USER
+  pass: !ENV QBIT_PASS
+
+settings:
+  force_auto_tmm: False
+  tracker_error_tag: issue
+  nohardlinks_tag: noHL
+  tag_nohardlinks_filter_completed: True
+  rem_unregistered_filter_completed: False
+  # Un tracker en maintenance n'est pas un torrent mort.
+  rem_unregistered_ignore_list:
+    - maintenance
+    - temporarily
+    - timed out
+    - timeout
+  rem_unregistered_grace_minutes: 60
+  rem_unregistered_max_torrents: 10
+  disable_qbt_default_share_limits: False
+
+directory:
+  # Dossier de téléchargement de qBittorrent, tel que qBittorrent le voit
+  # (QBIT_MANAGE_ROOT_DIR dans .env).
+  root_dir: !ENV QBM_ROOT_DIR
+  recycle_bin: !ENV QBM_RECYCLE_BIN
+  orphaned_dir: !ENV QBM_ORPHANED_DIR
+  torrents_dir: "/qbittorrent/BT_backup"
+
+cat: {}
+
+tracker:
+  other:
+    tag: other
+
+nohardlinks:
+  tv-sonarr:
+    ignore_root_dir: true
+  radarr:
+    ignore_root_dir: true
+
+recyclebin:
+  enabled: true
+  empty_after_x_days: 14
+  save_torrents: true
+  split_by_category: false
+
+orphaned:
+  empty_after_x_days: 14
+  # Ne touche pas aux fichiers récents (téléchargements qui démarrent).
+  min_file_age_minutes: 1440
+  exclude_patterns:
+    - "**/.DS_Store"
+    - "**/Thumbs.db"
+    - "**/@eaDir"
+    - "**/*.!qB"
+    - "**/*_unpackerred"
+  # Garde-fou : au-delà, rien n'est déplacé et une erreur est journalisée.
+  max_orphaned_files_to_delete: 50
